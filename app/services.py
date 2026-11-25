@@ -11,6 +11,16 @@ MAX_ACTIVE_TASKS = 50
 def get_connection(database_path: str) -> Iterator[sqlite3.Connection]:
     connection = sqlite3.connect(database_path, timeout=10)
     connection.row_factory = sqlite3.Row
+    connection.create_function(
+        "unicode_contains",
+        2,
+        lambda value, term: int(
+            value is not None
+            and term is not None
+            and term.casefold() in value.casefold()
+        ),
+        deterministic=True,
+    )
     try:
         yield connection
     finally:
@@ -21,6 +31,18 @@ def initialize_database(database_path: str) -> None:
     if database_path != ":memory:":
         Path(database_path).parent.mkdir(parents=True, exist_ok=True)
     with sqlite3.connect(database_path) as connection:
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                email TEXT NOT NULL UNIQUE,
+                password_hash TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
         connection.execute(
             """
             CREATE TABLE IF NOT EXISTS tasks (
@@ -78,18 +100,65 @@ def _ensure_active_task_limit(
         )
 
 
+def _task_list_filter(
+    task_status: str | None, search: str | None
+) -> tuple[str, tuple[str, ...]]:
+    conditions = []
+    parameters: list[str] = []
+    if task_status is not None:
+        conditions.append("status = ?")
+        parameters.append(task_status)
+    if search and search.strip():
+        conditions.append(
+            "(unicode_contains(title, ?) = 1 "
+            "OR unicode_contains(description, ?) = 1)"
+        )
+        search_term = search.strip()
+        parameters.extend((search_term, search_term))
+    where_clause = f" WHERE {' AND '.join(conditions)}" if conditions else ""
+    return where_clause, tuple(parameters)
+
+
+def count_tasks(
+    connection: sqlite3.Connection,
+    task_status: str | None = None,
+    search: str | None = None,
+) -> int:
+    where_clause, parameters = _task_list_filter(task_status, search)
+    return connection.execute(
+        f"SELECT COUNT(*) FROM tasks{where_clause}", parameters
+    ).fetchone()[0]
+
+
 def list_tasks(
-    connection: sqlite3.Connection, task_status: str | None = None
+    connection: sqlite3.Connection,
+    task_status: str | None = None,
+    limit: int = 20,
+    offset: int = 0,
+    sort_by: str = "created_at",
+    order: str = "desc",
+    search: str | None = None,
 ) -> list[dict[str, Any]]:
-    if task_status is None:
-        rows = connection.execute(
-            "SELECT * FROM tasks ORDER BY created_at DESC, id DESC"
-        ).fetchall()
+    sort_columns = {
+        "created_at": "created_at",
+        "updated_at": "updated_at",
+        "due_date": "due_date",
+        "title": "title",
+    }
+    sort_column = sort_columns[sort_by]
+    sort_direction = "ASC" if order == "asc" else "DESC"
+    where_clause, parameters = _task_list_filter(task_status, search)
+    if sort_by == "due_date":
+        ordering = (
+            f"CASE WHEN due_date IS NULL THEN 1 ELSE 0 END ASC, "
+            f"{sort_column} {sort_direction}, id {sort_direction}"
+        )
     else:
-        rows = connection.execute(
-            "SELECT * FROM tasks WHERE status = ? ORDER BY created_at DESC, id DESC",
-            (task_status,),
-        ).fetchall()
+        ordering = f"{sort_column} {sort_direction}, id {sort_direction}"
+    rows = connection.execute(
+        f"SELECT * FROM tasks{where_clause} ORDER BY {ordering} LIMIT ? OFFSET ?",
+        (*parameters, limit, offset),
+    ).fetchall()
     return [_task_values(row) for row in rows]
 
 

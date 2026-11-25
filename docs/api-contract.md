@@ -57,7 +57,7 @@
 | `PATCH` | `/api/tasks/{task_id}` | Изменить переданные поля | `200`, объект Task |
 | `DELETE` | `/api/tasks/{task_id}` | Удалить задачу | `204` |
 
-`GET /api/tasks` принимает необязательные query-параметры `user_id` и `status`; допустимые статусы: `planned`, `in_progress`, `done`.
+`GET /api/tasks` принимает `status` (`planned`, `in_progress`, `done`), `search` (поиск по названию и описанию), `limit` (1–100, по умолчанию 20), `offset` (неотрицательное число, по умолчанию 0), `sort_by` (`created_at`, `updated_at`, `due_date`, `title`) и `order` (`asc` или `desc`). Ответ — массив задач; `X-Total-Count` сообщает число результатов после фильтрации, но до пагинации. Список по умолчанию сортируется от новых задач к старым.
 
 Создание (`POST /api/tasks`):
 
@@ -96,6 +96,8 @@
 }
 ```
 
+Необработанная серверная ошибка возвращает `500` и `{"detail":"Внутренняя ошибка сервера."}`; traceback записывается в журнал сервера. Для браузерных запросов с другого origin список разрешений задаётся переменной `CORS_ORIGINS` через запятую.
+
 ## Соответствие приложению
 
-Сейчас реализованы `POST /api/tasks`, `GET /api/tasks`, `GET /api/tasks/{task_id}`, `PATCH /api/tasks/{task_id}` и `DELETE /api/tasks/{task_id}`. Фактический список поддерживает `status`; параметр `user_id` и поле `user_id` в Task появятся после реализации целевой схемы.
+Сейчас реализованы `POST /api/tasks`, `GET /api/tasks`, `GET /api/tasks/{task_id}`, `PATCH /api/tasks/{task_id}` и `DELETE /api/tasks/{task_id}`. Фактический список поддерживает фильтр `status`, поиск, сортировку и пагинацию; параметр `user_id` и поле `user_id` в Task появятся после реализации целевой схемы.

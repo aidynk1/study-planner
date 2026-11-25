@@ -4,3 +4,4 @@ __pycache__/
 data/
 project.db
 *.py[cod]
+.env

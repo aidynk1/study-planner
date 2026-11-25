@@ -1,3 +1,4 @@
+import logging
 import os
 import sqlite3
 import tempfile
@@ -6,16 +7,28 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Annotated, Iterator, Literal
 
-from fastapi import Depends, FastAPI, Query, Response, status
-from fastapi.responses import FileResponse
+from fastapi import (
+    Depends,
+    FastAPI,
+    Header,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    status,
+)
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from app import services
+from app import auth, services
 
 TaskStatus = Literal["planned", "in_progress", "done"]
+TaskSort = Literal["created_at", "updated_at", "due_date", "title"]
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 STATIC_DIR = PROJECT_ROOT / "static"
+logger = logging.getLogger(__name__)
 
 
 class TaskCreate(BaseModel):
@@ -82,8 +95,37 @@ def create_app(database_path: str | None = None) -> FastAPI:
         version="1.0.0",
         lifespan=lifespan,
     )
+    cors_origins = [
+        origin.strip()
+        for origin in os.getenv(
+            "CORS_ORIGINS",
+            "http://localhost:3000,http://127.0.0.1:3000,"
+            "http://localhost:5173,http://127.0.0.1:5173",
+        ).split(",")
+        if origin.strip()
+    ]
+    application.add_middleware(
+        CORSMiddleware,
+        allow_origins=cors_origins,
+        allow_methods=["*"],
+        allow_headers=["*"],
+        expose_headers=["X-Total-Count"],
+    )
     application.state.database_path = resolved_database_path
     application.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+    @application.exception_handler(Exception)
+    async def internal_error_handler(request: Request, exc: Exception):
+        logger.error(
+            "Unhandled error while handling %s %s",
+            request.method,
+            request.url.path,
+            exc_info=(type(exc), exc, exc.__traceback__),
+        )
+        return JSONResponse(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            content={"detail": "Внутренняя ошибка сервера."},
+        )
 
     def database_dependency() -> Iterator[sqlite3.Connection]:
         yield from services.get_connection(application.state.database_path)
@@ -92,12 +134,84 @@ def create_app(database_path: str | None = None) -> FastAPI:
     def index():
         return FileResponse(STATIC_DIR / "index.html")
 
+    @application.post(
+        "/api/auth/register",
+        response_model=auth.UserRead,
+        status_code=status.HTTP_201_CREATED,
+    )
+    @application.post("/api/register", include_in_schema=False)
+    @application.post("/auth/register", include_in_schema=False)
+    def register(
+        payload: auth.RegisterRequest,
+        connection: sqlite3.Connection = Depends(database_dependency),
+    ):
+        return auth.register_user(connection, payload)
+
+    @application.post("/api/auth/login", response_model=auth.TokenResponse)
+    @application.post("/api/login", response_model=auth.TokenResponse, include_in_schema=False)
+    @application.post("/auth/login", response_model=auth.TokenResponse, include_in_schema=False)
+    async def login(request: Request):
+        if request.headers.get("content-type", "").startswith("application/json"):
+            payload = auth.LoginRequest.model_validate(await request.json())
+        else:
+            form = await request.form()
+            payload = auth.LoginRequest(
+                email=form.get("email") or form.get("username"),
+                password=str(form.get("password") or ""),
+            )
+        connection = sqlite3.connect(request.app.state.database_path)
+        connection.row_factory = sqlite3.Row
+        email = payload.email or payload.username
+        if email is None:
+            connection.close()
+            raise HTTPException(status_code=422, detail="Укажите email.")
+        try:
+            user = auth.authenticate_user(connection, email, payload.password)
+            if user is None:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Неверный email или пароль.",
+                )
+            return {
+                "access_token": auth.create_access_token(user["id"]),
+                "token_type": "bearer",
+            }
+        finally:
+            connection.close()
+
+    @application.get("/api/auth/me", response_model=auth.UserRead)
+    @application.get("/api/me", response_model=auth.UserRead, include_in_schema=False)
+    @application.get("/api/users/me", response_model=auth.UserRead, include_in_schema=False)
+    @application.get("/auth/me", response_model=auth.UserRead, include_in_schema=False)
+    def auth_me(
+        authorization: Annotated[str | None, Header()] = None,
+        connection: sqlite3.Connection = Depends(database_dependency),
+    ):
+        return auth.get_current_user(connection, authorization)
+
     @application.get("/api/tasks", response_model=list[TaskRead])
     def list_tasks(
+        response: Response,
         connection: sqlite3.Connection = Depends(database_dependency),
         task_status: Annotated[TaskStatus | None, Query(alias="status")] = None,
+        limit: Annotated[int, Query(ge=1, le=100)] = 20,
+        offset: Annotated[int, Query(ge=0)] = 0,
+        sort_by: TaskSort = "created_at",
+        order: Literal["asc", "desc"] = "desc",
+        search: Annotated[str | None, Query(max_length=200)] = None,
     ):
-        return services.list_tasks(connection, task_status)
+        response.headers["X-Total-Count"] = str(
+            services.count_tasks(connection, task_status, search)
+        )
+        return services.list_tasks(
+            connection,
+            task_status=task_status,
+            limit=limit,
+            offset=offset,
+            sort_by=sort_by,
+            order=order,
+            search=search,
+        )
 
     @application.post(
         "/api/tasks", response_model=TaskRead, status_code=status.HTTP_201_CREATED
