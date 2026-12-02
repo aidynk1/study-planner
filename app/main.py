@@ -1,6 +1,5 @@
 import logging
 import os
-import sqlite3
 import tempfile
 from contextlib import asynccontextmanager
 from datetime import date, datetime
@@ -21,6 +20,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from sqlalchemy.engine import Connection, Engine
 
 from app import auth, services
 
@@ -68,8 +68,10 @@ class TaskFocus(BaseModel):
 
 
 def create_app(database_path: str | None = None) -> FastAPI:
-    resolved_database_path = database_path or os.getenv(
-        "DATABASE_PATH", str(PROJECT_ROOT / "data" / "tasks.db")
+    resolved_database_path = (
+        database_path
+        or os.getenv("DATABASE_URL")
+        or os.getenv("DATABASE_PATH", str(PROJECT_ROOT / "data" / "tasks.db"))
     )
     temporary_database_directory = None
     if resolved_database_path == ":memory:":
@@ -79,13 +81,16 @@ def create_app(database_path: str | None = None) -> FastAPI:
         resolved_database_path = str(
             Path(temporary_database_directory.name) / "tasks.db"
         )
+    engine: Engine = services.create_database_engine(resolved_database_path)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         try:
-            services.initialize_database(resolved_database_path)
+            auth.validate_secret_key()
+            services.initialize_database(engine)
             yield
         finally:
+            engine.dispose()
             if temporary_database_directory is not None:
                 temporary_database_directory.cleanup()
 
@@ -111,7 +116,7 @@ def create_app(database_path: str | None = None) -> FastAPI:
         allow_headers=["*"],
         expose_headers=["X-Total-Count"],
     )
-    application.state.database_path = resolved_database_path
+    application.state.database_engine = engine
     application.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
     @application.exception_handler(Exception)
@@ -122,13 +127,23 @@ def create_app(database_path: str | None = None) -> FastAPI:
             request.url.path,
             exc_info=(type(exc), exc, exc.__traceback__),
         )
+        origin = request.headers.get("origin")
+        error_headers = {}
+        if origin and (origin in cors_origins or "*" in cors_origins):
+            error_headers["Access-Control-Allow-Origin"] = (
+                "*" if "*" in cors_origins else origin
+            )
+            if "*" not in cors_origins:
+                error_headers["Vary"] = "Origin"
         return JSONResponse(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             content={"detail": "Внутренняя ошибка сервера."},
+            headers=error_headers,
         )
 
-    def database_dependency() -> Iterator[sqlite3.Connection]:
-        yield from services.get_connection(application.state.database_path)
+    def database_dependency() -> Iterator[Connection]:
+        with services.get_connection(engine) as connection:
+            yield connection
 
     @application.get("/", include_in_schema=False)
     def index():
@@ -143,13 +158,17 @@ def create_app(database_path: str | None = None) -> FastAPI:
     @application.post("/auth/register", include_in_schema=False)
     def register(
         payload: auth.RegisterRequest,
-        connection: sqlite3.Connection = Depends(database_dependency),
+        connection: Connection = Depends(database_dependency),
     ):
         return auth.register_user(connection, payload)
 
     @application.post("/api/auth/login", response_model=auth.TokenResponse)
-    @application.post("/api/login", response_model=auth.TokenResponse, include_in_schema=False)
-    @application.post("/auth/login", response_model=auth.TokenResponse, include_in_schema=False)
+    @application.post(
+        "/api/login", response_model=auth.TokenResponse, include_in_schema=False
+    )
+    @application.post(
+        "/auth/login", response_model=auth.TokenResponse, include_in_schema=False
+    )
     async def login(request: Request):
         if request.headers.get("content-type", "").startswith("application/json"):
             payload = auth.LoginRequest.model_validate(await request.json())
@@ -159,13 +178,10 @@ def create_app(database_path: str | None = None) -> FastAPI:
                 email=form.get("email") or form.get("username"),
                 password=str(form.get("password") or ""),
             )
-        connection = sqlite3.connect(request.app.state.database_path)
-        connection.row_factory = sqlite3.Row
         email = payload.email or payload.username
         if email is None:
-            connection.close()
             raise HTTPException(status_code=422, detail="Укажите email.")
-        try:
+        with services.get_connection(request.app.state.database_engine) as connection:
             user = auth.authenticate_user(connection, email, payload.password)
             if user is None:
                 raise HTTPException(
@@ -176,23 +192,23 @@ def create_app(database_path: str | None = None) -> FastAPI:
                 "access_token": auth.create_access_token(user["id"]),
                 "token_type": "bearer",
             }
-        finally:
-            connection.close()
 
     @application.get("/api/auth/me", response_model=auth.UserRead)
     @application.get("/api/me", response_model=auth.UserRead, include_in_schema=False)
-    @application.get("/api/users/me", response_model=auth.UserRead, include_in_schema=False)
+    @application.get(
+        "/api/users/me", response_model=auth.UserRead, include_in_schema=False
+    )
     @application.get("/auth/me", response_model=auth.UserRead, include_in_schema=False)
     def auth_me(
         authorization: Annotated[str | None, Header()] = None,
-        connection: sqlite3.Connection = Depends(database_dependency),
+        connection: Connection = Depends(database_dependency),
     ):
         return auth.get_current_user(connection, authorization)
 
     @application.get("/api/tasks", response_model=list[TaskRead])
     def list_tasks(
         response: Response,
-        connection: sqlite3.Connection = Depends(database_dependency),
+        connection: Connection = Depends(database_dependency),
         task_status: Annotated[TaskStatus | None, Query(alias="status")] = None,
         limit: Annotated[int, Query(ge=1, le=100)] = 20,
         offset: Annotated[int, Query(ge=0)] = 0,
@@ -218,20 +234,20 @@ def create_app(database_path: str | None = None) -> FastAPI:
     )
     def create_task(
         task: TaskCreate,
-        connection: sqlite3.Connection = Depends(database_dependency),
+        connection: Connection = Depends(database_dependency),
     ):
         return services.create_task(connection, task.model_dump())
 
     @application.get("/api/tasks/focus", response_model=TaskFocus)
     def study_focus(
-        connection: sqlite3.Connection = Depends(database_dependency),
+        connection: Connection = Depends(database_dependency),
     ):
         return services.get_study_focus(connection)
 
     @application.get("/api/tasks/{task_id}", response_model=TaskRead)
     def get_task(
         task_id: int,
-        connection: sqlite3.Connection = Depends(database_dependency),
+        connection: Connection = Depends(database_dependency),
     ):
         return services.get_task(connection, task_id)
 
@@ -239,7 +255,7 @@ def create_app(database_path: str | None = None) -> FastAPI:
     def replace_task(
         task_id: int,
         task: TaskReplace,
-        connection: sqlite3.Connection = Depends(database_dependency),
+        connection: Connection = Depends(database_dependency),
     ):
         return services.replace_task(connection, task_id, task.model_dump())
 
@@ -247,7 +263,7 @@ def create_app(database_path: str | None = None) -> FastAPI:
     def update_task(
         task_id: int,
         task: TaskUpdate,
-        connection: sqlite3.Connection = Depends(database_dependency),
+        connection: Connection = Depends(database_dependency),
     ):
         return services.update_task(
             connection, task_id, task.model_dump(exclude_unset=True)
@@ -258,7 +274,7 @@ def create_app(database_path: str | None = None) -> FastAPI:
     )
     def delete_task(
         task_id: int,
-        connection: sqlite3.Connection = Depends(database_dependency),
+        connection: Connection = Depends(database_dependency),
     ):
         services.delete_task(connection, task_id)
         return Response(status_code=status.HTTP_204_NO_CONTENT)

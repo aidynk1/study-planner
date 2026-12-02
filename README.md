@@ -25,7 +25,12 @@
 
 Нужен Python 3.12.
 
+Перед запуском создайте `.env` и задайте `SECRET_KEY` — случайную строку длиной не менее 32 символов:
+
 ```powershell
+Copy-Item .env.example .env
+python -c "import secrets; print(secrets.token_urlsafe(48))"
+# Скопируйте сгенерированную строку в SECRET_KEY в файле .env.
 py -3.12 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements-dev.txt
@@ -34,9 +39,22 @@ python -m uvicorn app.main:app --reload
 
 Откройте [http://localhost:8000](http://localhost:8000). API-документация Swagger доступна на [http://localhost:8000/docs](http://localhost:8000/docs). По умолчанию база создаётся в `data/tasks.db`; переменная окружения `DATABASE_PATH` позволяет выбрать другой файл.
 
+## Тесты
+
+Тесты API запускаются на отдельных временных базах SQLite и не используют рабочую базу приложения.
+
+```powershell
+python -m pytest
+python -m pytest -v
+python -m pytest --cov=app --cov-report=term-missing --cov-fail-under=60
+python -m pytest tests/test_api.py
+```
+
+Для запуска отчёта покрытия установите зависимости из `requirements-dev.txt`.
+
 ## JWT-аутентификация
 
-Скопируйте `.env.example` в `.env` и задайте длинное случайное значение `SECRET_KEY`. Сервер создаёт таблицу пользователей и сохраняет только bcrypt-хеш пароля.
+Без настроенного ключа приложение не запустится. Сервер создаёт таблицу пользователей и сохраняет только bcrypt-хеш пароля.
 
 | Метод | Путь | Назначение |
 | --- | --- | --- |
@@ -45,14 +63,31 @@ python -m uvicorn app.main:app --reload
 | `GET` | `/api/auth/me` | Получить пользователя по заголовку `Authorization: Bearer <token>` |
 
 Без токена или с недействительным токеном защищённый `/api/auth/me` возвращает `401`. Повторный email возвращает `409`.
+Пока JWT не применяется к endpoints задач: они доступны без авторизации, а задачи общие для всех посетителей. Не используйте приложение как многопользовательский сервис с приватными данными без привязки задач к пользователям и проверки токена на этих endpoints.
 
 ## Запуск через Docker
 
+Создайте локальный `.env` с секретами (файл `.env` не добавляется в Git):
+
 ```powershell
+Copy-Item .env.example .env
+$secret = python -c "import secrets; print(secrets.token_urlsafe(48))"
+$databasePassword = python -c "import secrets; print(secrets.token_urlsafe(32))"
+Set-Content .env "SECRET_KEY=$secret"
+Add-Content .env "POSTGRES_PASSWORD=$databasePassword"
 docker compose up --build
 ```
 
-Откройте [http://localhost:8000](http://localhost:8000). База хранится в именованном Docker volume и сохраняется после перезапуска контейнера.
+Compose поднимает приложение и PostgreSQL; приложение ждёт готовности базы перед запуском. Откройте [http://localhost:8000](http://localhost:8000), Swagger — [http://localhost:8000/docs](http://localhost:8000/docs). Данные PostgreSQL сохраняются в именованном Docker volume.
+
+## Деплой на Render
+
+В корне репозитория находится `render.yaml`: Blueprint создаёт отдельные веб-сервис и PostgreSQL, генерирует `SECRET_KEY` и передаёт приложению внутренний `DATABASE_URL`. Секреты не хранятся в исходном коде.
+
+1. Отправьте изменения в GitHub и подключите репозиторий `aidynk1/study-planner` в [Render Blueprints](https://dashboard.render.com/blueprints).
+2. Выберите `render.yaml` и создайте Blueprint. После успешного деплоя Render покажет публичный адрес веб-сервиса; Swagger будет доступен по адресу `https://<адрес-сервиса>/docs`.
+
+Публичный адрес появляется только после создания сервисов в аккаунте Render. Бесплатная база Render может иметь ограничения по сроку хранения; проверьте актуальные условия и тарифы в панели Render.
 
 ## ORM-модели и тестовые данные
 
@@ -91,8 +126,6 @@ python seed.py
 | `PUT` | `/api/tasks/{id}` | Полностью заменить поля задачи |
 | `PATCH` | `/api/tasks/{id}` | Изменить переданные поля |
 | `DELETE` | `/api/tasks/{id}` | Удалить задачу, ответ `204` |
-
-Для ручной проверки CRUD в Postman импортируйте `postman/study-planner-crud.postman_collection.json`, запустите сервер и выполните коллекцию на `http://localhost:8000`. Postman-тесты проверяют ответы и состояние ресурса после создания, замены и удаления.
 
 Пример создания:
 

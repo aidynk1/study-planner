@@ -1,0 +1,22 @@
+services:
+  - type: web
+    name: study-planner
+    runtime: docker
+    plan: free
+    region: oregon
+    healthCheckPath: /openapi.json
+    envVars:
+      - key: SECRET_KEY
+        generateValue: true
+      - key: DATABASE_URL
+        fromDatabase:
+          name: study-planner-db
+          property: connectionString
+
+databases:
+  - name: study-planner-db
+    plan: free
+    region: oregon
+    databaseName: study_planner
+    user: study_planner
+    postgresMajorVersion: "16"
