@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>aidynk1 — портфолио разработчика</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --ink: #172033;
+        --muted: #667085;
+        --line: #dde3ed;
+        --card: #ffffff;
+        --accent: #5b67f1;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        font-family: Inter, Arial, sans-serif;
+        color: var(--ink);
+        background: linear-gradient(135deg, #f6f8ff, #eef7f4);
+      }
+      main {
+        width: min(960px, calc(100% - 32px));
+        margin: 0 auto;
+        padding: 64px 0;
+      }
+      .hero { margin-bottom: 36px; }
+      .hero p { color: var(--muted); }
+      h1 { margin: 0 0 12px; font-size: clamp(40px, 7vw, 72px); }
+      h2 { margin-top: 0; }
+      .projects {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+        gap: 18px;
+      }
+      article {
+        border: 1px solid var(--line);
+        border-radius: 18px;
+        padding: 22px;
+        background: var(--card);
+        box-shadow: 0 12px 30px rgba(30, 46, 90, 0.08);
+      }
+      article p { color: var(--muted); line-height: 1.55; }
+      a {
+        color: var(--accent);
+        font-weight: 700;
+        text-decoration: none;
+      }
+      a:hover { text-decoration: underline; }
+      .links { display: flex; gap: 18px; margin-top: 32px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <section class="hero">
+        <p>Backend-разработчик и студент</p>
+        <h1>aidynk1</h1>
+        <p>Создаю API, веб-приложения и проекты с практической документацией.</p>
+      </section>
+
+      <h2>Проекты</h2>
+      <section class="projects">
+        <article>
+          <h3>Study Planner</h3>
+          <p>FastAPI-приложение для учебных задач: JWT-аутентификация, CRUD, фильтрация и Swagger.</p>
+          <a href="https://github.com/aidynk1/study-planner">GitHub →</a>
+          <a href="https://study-planner-dvo4.onrender.com/docs">Swagger на Render →</a>
+        </article>
+        <article>
+          <h3>TaskMaster API</h3>
+          <p>API для управления задачами и практики проектирования backend-сервисов.</p>
+          <a href="https://github.com/aidynk1/TaskMaster-API">GitHub →</a>
+        </article>
+        <article>
+          <h3>Telegram Bot</h3>
+          <p>Учебный бот с интеграциями и серверной логикой.</p>
+          <a href="https://github.com/aidynk1/telegram-bot-project">GitHub →</a>
+        </article>
+      </section>
+
+      <div class="links">
+        <a href="https://github.com/aidynk1">GitHub-профиль</a>
+        <a href="https://github.com/aidynk1/study-planner">Исходный код планера</a>
+      </div>
+    </main>
+  </body>
+</html>

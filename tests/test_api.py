@@ -1,7 +1,12 @@
+import logging
+import os
 import sqlite3
 from datetime import date, timedelta
 
+import pytest
 from fastapi.testclient import TestClient
+
+os.environ["SECRET_KEY"] = "test-only-secret-key-with-at-least-32-chars"
 
 from app.main import create_app
 
@@ -167,3 +172,148 @@ def test_homepage_and_api_documentation_are_available(tmp_path):
         assert "Учебный планер" in homepage
         assert 'id="study-focus"' in homepage
         assert client.get("/docs").status_code == 200
+        openapi = client.get("/openapi.json").json()
+        for path_item in openapi["paths"].values():
+            for method, operation in path_item.items():
+                if method in {"get", "post", "put", "patch", "delete"}:
+                    assert operation["summary"]
+                    assert operation["description"]
+
+
+def test_jwt_registration_login_and_protected_endpoint(tmp_path):
+    with make_client(tmp_path) as client:
+        assert client.get("/api/auth/me").status_code == 401
+        assert client.get(
+            "/api/auth/me", headers={"Authorization": "Bearer invalid"}
+        ).status_code == 401
+
+        registered = client.post(
+            "/api/auth/register",
+            json={
+                "name": "Алия",
+                "email": "aliya@example.com",
+                "password": "secret-password",
+            },
+        )
+        assert registered.status_code == 201
+        assert registered.json()["email"] == "aliya@example.com"
+        assert {"password", "password_hash"}.isdisjoint(registered.json())
+
+        duplicate = client.post(
+            "/api/auth/register",
+            json={
+                "name": "Другой студент",
+                "email": "ALIYA@example.com",
+                "password": "another-password",
+            },
+        )
+        assert duplicate.status_code == 409
+        too_long_password = client.post(
+            "/api/auth/register",
+            json={
+                "name": "Длинный пароль",
+                "email": "long@example.com",
+                "password": "🙂" * 19,
+            },
+        )
+        assert too_long_password.status_code == 422
+
+        logged_in = client.post(
+            "/api/auth/login",
+            json={"email": "aliya@example.com", "password": "secret-password"},
+        )
+        assert logged_in.status_code == 200
+        token = logged_in.json()["access_token"]
+
+        assert client.post(
+            "/api/auth/login",
+            json={"email": "aliya@example.com", "password": "wrong-password"},
+        ).status_code == 401
+
+        me = client.get(
+            "/api/auth/me", headers={"Authorization": f"Bearer {token}"}
+        )
+        assert me.status_code == 200
+        assert me.json()["email"] == "aliya@example.com"
+
+        with sqlite3.connect(tmp_path / "test.db") as connection:
+            password_hash = connection.execute(
+                "SELECT password_hash FROM users WHERE email = ?",
+                ("aliya@example.com",),
+            ).fetchone()[0]
+        assert password_hash != "secret-password"
+
+
+def test_app_requires_a_strong_jwt_secret(tmp_path, monkeypatch):
+    monkeypatch.setenv("SECRET_KEY", "short")
+    with pytest.raises(RuntimeError, match="at least 32 characters"):
+        with TestClient(create_app(str(tmp_path / "test.db"))):
+            pass
+
+
+def test_task_list_pagination_filter_sort_and_search(tmp_path):
+    with make_client(tmp_path) as client:
+        client.post(
+            "/api/tasks",
+            json={"title": "Зоология", "description": "Конспект", "status": "planned"},
+        )
+        client.post(
+            "/api/tasks",
+            json={"title": "Алгебра", "description": "Подготовить контрольную", "status": "planned"},
+        )
+        client.post(
+            "/api/tasks",
+            json={"title": "История", "description": "Конспект", "status": "done"},
+        )
+
+        page = client.get(
+            "/api/tasks?status=planned&sort_by=title&order=asc&limit=1&offset=1"
+        )
+        assert page.status_code == 200
+        assert [task["title"] for task in page.json()] == ["Зоология"]
+        assert page.headers["X-Total-Count"] == "2"
+
+        search = client.get("/api/tasks?search=КОНТРОЛЬНУЮ")
+        assert [task["title"] for task in search.json()] == ["Алгебра"]
+        assert search.headers["X-Total-Count"] == "1"
+
+        assert client.get("/api/tasks?limit=101").status_code == 422
+
+
+def test_cors_preflight_allows_frontend_origin(tmp_path):
+    with make_client(tmp_path) as client:
+        response = client.options(
+            "/api/tasks",
+            headers={
+                "Origin": "http://localhost:5173",
+                "Access-Control-Request-Method": "GET",
+            },
+        )
+        assert response.status_code == 200
+        assert response.headers["access-control-allow-origin"] == "http://localhost:5173"
+        list_response = client.get(
+            "/api/tasks", headers={"Origin": "http://localhost:5173"}
+        )
+        assert "X-Total-Count" in list_response.headers["access-control-expose-headers"]
+
+
+def test_unexpected_error_is_logged_and_returns_safe_json(
+    tmp_path, monkeypatch, caplog
+):
+    def fail_to_list_tasks(*args, **kwargs):
+        raise RuntimeError("sensitive internal detail")
+
+    monkeypatch.setattr("app.main.services.list_tasks", fail_to_list_tasks)
+    app = create_app(str(tmp_path / "test.db"))
+    with TestClient(app, raise_server_exceptions=False) as client, caplog.at_level(
+        logging.ERROR
+    ):
+        response = client.get(
+            "/api/tasks", headers={"Origin": "http://localhost:5173"}
+        )
+
+    assert response.status_code == 500
+    assert response.json() == {"detail": "Внутренняя ошибка сервера."}
+    assert response.headers["access-control-allow-origin"] == "http://localhost:5173"
+    assert "sensitive internal detail" in caplog.text
+    assert "Traceback (most recent call last)" in caplog.text

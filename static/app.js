@@ -1,11 +1,18 @@
 const taskForm = document.querySelector("#task-form");
 const taskList = document.querySelector("#task-list");
 const statusFilter = document.querySelector("#status-filter");
+const taskSearch = document.querySelector("#task-search");
+const sortOrder = document.querySelector("#sort-order");
 const taskCount = document.querySelector("#task-count");
 const formError = document.querySelector("#form-error");
 const pageError = document.querySelector("#page-error");
 const studyFocus = document.querySelector("#study-focus");
 const refreshFocus = document.querySelector("#refresh-focus");
+const previousPage = document.querySelector("#previous-page");
+const nextPage = document.querySelector("#next-page");
+const pageIndicator = document.querySelector("#page-indicator");
+const PAGE_SIZE = 20;
+let taskOffset = 0;
 
 const statusLabels = {
   planned: "Запланирована",
@@ -17,7 +24,7 @@ function showError(element, message = "") {
   element.textContent = message;
 }
 
-async function request(path, options = {}) {
+async function request(path, options = {}, onResponse = () => {}) {
   const response = await fetch(path, {
     ...options,
     headers: {
@@ -26,11 +33,17 @@ async function request(path, options = {}) {
     },
   });
   if (!response.ok) {
-    const payload = await response.json().catch(() => ({}));
+    let payload = {};
+    try {
+      payload = await response.json();
+    } catch {
+      payload = {};
+    }
     const error = new Error(payload.detail || "Не удалось выполнить запрос.");
     error.status = response.status;
     throw error;
   }
+  onResponse(response);
   return response.status === 204 ? null : response.json();
 }
 
@@ -206,17 +219,37 @@ function renderTask(task) {
 
 async function loadTasks() {
   showError(pageError);
-  const status = statusFilter.value;
-  const query = status ? `?status=${encodeURIComponent(status)}` : "";
+  const [sortBy, order] = sortOrder.value.split(":");
+  const params = new URLSearchParams({
+    limit: String(PAGE_SIZE),
+    offset: String(taskOffset),
+    sort_by: sortBy,
+    order,
+  });
+  if (statusFilter.value) params.set("status", statusFilter.value);
+  if (taskSearch.value.trim()) params.set("search", taskSearch.value.trim());
   try {
-    const tasks = await request(`/api/tasks${query}`);
+    let totalTasks = 0;
+    const tasks = await request(
+      `/api/tasks?${params}`,
+      {},
+      (response) => {
+        totalTasks = Number(response.headers.get("X-Total-Count") || 0);
+      },
+    );
     await loadStudyFocus();
     taskList.replaceChildren();
-    taskCount.textContent = `${tasks.length} ${tasks.length === 1 ? "задача" : "задач"}`;
+    taskCount.textContent = `${totalTasks} ${totalTasks === 1 ? "задача" : "задач"}`;
+    const currentPage = Math.floor(taskOffset / PAGE_SIZE) + 1;
+    pageIndicator.textContent = `Страница ${currentPage}`;
+    previousPage.disabled = taskOffset === 0;
+    nextPage.disabled = taskOffset + tasks.length >= totalTasks;
     if (tasks.length === 0) {
       const empty = document.createElement("p");
       empty.className = "empty-state";
-      empty.textContent = "Пока задач нет. Добавь первую выше.";
+      empty.textContent = taskOffset > 0
+        ? "На этой странице задач нет."
+        : "Подходящих задач нет. Измени поиск или добавь задачу.";
       taskList.append(empty);
       return;
     }
@@ -246,6 +279,25 @@ taskForm.addEventListener("submit", async (event) => {
   }
 });
 
-statusFilter.addEventListener("change", loadTasks);
+statusFilter.addEventListener("change", () => {
+  taskOffset = 0;
+  loadTasks();
+});
+sortOrder.addEventListener("change", () => {
+  taskOffset = 0;
+  loadTasks();
+});
+taskSearch.addEventListener("input", () => {
+  taskOffset = 0;
+  loadTasks();
+});
+previousPage.addEventListener("click", () => {
+  taskOffset = Math.max(0, taskOffset - PAGE_SIZE);
+  loadTasks();
+});
+nextPage.addEventListener("click", () => {
+  taskOffset += PAGE_SIZE;
+  loadTasks();
+});
 refreshFocus.addEventListener("click", loadStudyFocus);
 loadTasks();

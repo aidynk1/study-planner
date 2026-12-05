@@ -1,5 +1,43 @@
 # Учебный планер
 
+[![Tests](https://github.com/aidynk1/study-planner/actions/workflows/tests.yml/badge.svg)](https://github.com/aidynk1/study-planner/actions/workflows/tests.yml)
+
+Полноценное веб-приложение для управления учебными задачами: регистрация и JWT-вход,
+CRUD задач, дедлайны, статусы, поиск, фильтрация, сортировка и пагинация.
+Интерфейс работает с FastAPI и сохраняет данные в SQLite или PostgreSQL.
+
+**Демо:** [Swagger на Render](https://study-planner-dvo4.onrender.com/docs) |
+[портфолио](https://aidynk1.github.io/study-planner/portfolio.html) |
+[исходный код](https://github.com/aidynk1/study-planner)
+
+## Возможности
+
+- Регистрация пользователя и вход по JWT-токену
+- Создание, просмотр, редактирование и удаление задач
+- Статусы `planned`, `in_progress`, `done`
+- Поиск по названию и описанию
+- Фильтрация, сортировка и пагинация
+- Блок «Фокус учёбы» для выбора следующей задачи
+- Ограничение на 50 активных задач
+- Интерактивная документация Swagger
+
+## Стек
+
+- Python 3.12
+- FastAPI и Pydantic
+- SQLAlchemy
+- SQLite / PostgreSQL
+- JWT и bcrypt
+- Docker и Docker Compose
+- Pytest
+- GitHub Actions
+
+## Интерфейс и Swagger
+
+Главная страница доступна по адресу `/`, а интерактивная API-документация — по адресу `/docs`.
+
+![Swagger API документация](docs/swagger.png)
+
 ## Идея проекта
 
 - Учебный планер — это веб-приложение, в котором студент может хранить учебные задачи и следить за их выполнением.
@@ -25,7 +63,12 @@
 
 Нужен Python 3.12.
 
+Перед запуском создайте `.env` и задайте `SECRET_KEY` — случайную строку длиной не менее 32 символов:
+
 ```powershell
+Copy-Item .env.example .env
+python -c "import secrets; print(secrets.token_urlsafe(48))"
+# Скопируйте сгенерированную строку в SECRET_KEY в файле .env.
 py -3.12 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements-dev.txt
@@ -34,13 +77,55 @@ python -m uvicorn app.main:app --reload
 
 Откройте [http://localhost:8000](http://localhost:8000). API-документация Swagger доступна на [http://localhost:8000/docs](http://localhost:8000/docs). По умолчанию база создаётся в `data/tasks.db`; переменная окружения `DATABASE_PATH` позволяет выбрать другой файл.
 
-## Запуск через Docker
+## Тесты
+
+Тесты API запускаются на отдельных временных базах SQLite и не используют рабочую базу приложения.
 
 ```powershell
+python -m pytest
+python -m pytest -v
+python -m pytest --cov=app --cov-report=term-missing --cov-fail-under=60
+python -m pytest tests/test_api.py
+```
+
+Для запуска отчёта покрытия установите зависимости из `requirements-dev.txt`.
+
+## JWT-аутентификация
+
+Без настроенного ключа приложение не запустится. Сервер создаёт таблицу пользователей и сохраняет только bcrypt-хеш пароля.
+
+| Метод | Путь | Назначение |
+| --- | --- | --- |
+| `POST` | `/api/auth/register` | Зарегистрировать пользователя: `name`, `email`, `password` |
+| `POST` | `/api/auth/login` | Получить JWT-токен: `email` (или `username`) и `password` |
+| `GET` | `/api/auth/me` | Получить пользователя по заголовку `Authorization: Bearer <token>` |
+
+Без токена или с недействительным токеном защищённый `/api/auth/me` возвращает `401`. Повторный email возвращает `409`.
+Пока JWT не применяется к endpoints задач: они доступны без авторизации, а задачи общие для всех посетителей. Не используйте приложение как многопользовательский сервис с приватными данными без привязки задач к пользователям и проверки токена на этих endpoints.
+
+## Запуск через Docker
+
+Создайте локальный `.env` с секретами (файл `.env` не добавляется в Git):
+
+```powershell
+Copy-Item .env.example .env
+$secret = python -c "import secrets; print(secrets.token_urlsafe(48))"
+$databasePassword = python -c "import secrets; print(secrets.token_urlsafe(32))"
+Set-Content .env "SECRET_KEY=$secret"
+Add-Content .env "POSTGRES_PASSWORD=$databasePassword"
 docker compose up --build
 ```
 
-Откройте [http://localhost:8000](http://localhost:8000). База хранится в именованном Docker volume и сохраняется после перезапуска контейнера.
+Compose поднимает приложение и PostgreSQL; приложение ждёт готовности базы перед запуском. Откройте [http://localhost:8000](http://localhost:8000), Swagger — [http://localhost:8000/docs](http://localhost:8000/docs). Данные PostgreSQL сохраняются в именованном Docker volume.
+
+## Деплой на Render
+
+В корне репозитория находится `render.yaml`: Blueprint создаёт отдельные веб-сервис и PostgreSQL, генерирует `SECRET_KEY` и передаёт приложению внутренний `DATABASE_URL`. Секреты не хранятся в исходном коде.
+
+1. Отправьте изменения в GitHub и подключите репозиторий `aidynk1/study-planner` в [Render Blueprints](https://dashboard.render.com/blueprints).
+2. Выберите `render.yaml` и создайте Blueprint. После успешного деплоя Render покажет публичный адрес веб-сервиса; Swagger будет доступен по адресу `https://<адрес-сервиса>/docs`.
+
+Публичный адрес появляется только после создания сервисов в аккаунте Render. Бесплатная база Render может иметь ограничения по сроку хранения; проверьте актуальные условия и тарифы в панели Render.
 
 ## ORM-модели и тестовые данные
 
@@ -72,15 +157,13 @@ python seed.py
 
 | Метод | Путь | Назначение |
 | --- | --- | --- |
-| `GET` | `/api/tasks` | Список задач; необязательный фильтр `?status=planned` |
+| `GET` | `/api/tasks` | Список задач с фильтром, поиском, сортировкой и пагинацией |
 | `POST` | `/api/tasks` | Создать задачу |
 | `GET` | `/api/tasks/focus` | Выбрать задачу для фокуса по ближайшему дедлайну и статусу |
 | `GET` | `/api/tasks/{id}` | Получить задачу |
 | `PUT` | `/api/tasks/{id}` | Полностью заменить поля задачи |
 | `PATCH` | `/api/tasks/{id}` | Изменить переданные поля |
 | `DELETE` | `/api/tasks/{id}` | Удалить задачу, ответ `204` |
-
-Для ручной проверки CRUD в Postman импортируйте `postman/study-planner-crud.postman_collection.json`, запустите сервер и выполните коллекцию на `http://localhost:8000`. Postman-тесты проверяют ответы и состояние ресурса после создания, замены и удаления.
 
 Пример создания:
 
@@ -95,7 +178,11 @@ python seed.py
 
 На главной странице блок «Фокус учёбы» показывает активную задачу с ближайшим дедлайном и объясняет выбор; при равном сроке предпочитается уже начатая задача. Готовые задачи исключаются. Если активных задач нет, блок предлагает добавить задачу, а API возвращает `404`.
 
-Бизнес-ограничение: разрешено не более 50 активных задач. Создание или возврат задачи в активный статус сверх лимита возвращает `409`; завершённые задачи лимит не занимают. Неизвестная задача возвращает `404`, некорректные данные — `422`. Приложение рассчитано на одного пользователя и пока не включает регистрацию и авторизацию.
+`GET /api/tasks` принимает `status` (`planned`, `in_progress`, `done`), `search` (поиск по названию и описанию), `limit` (1–100, по умолчанию 20), `offset` (по умолчанию 0), `sort_by` (`created_at`, `updated_at`, `due_date`, `title`) и `order` (`asc` или `desc`). В ответе остаётся массив задач; заголовок `X-Total-Count` содержит число найденных задач до пагинации.
+
+Фронтенд предоставляет поиск, фильтр статуса, сортировку и переключение страниц. Для запросов с других источников настройте переменную `CORS_ORIGINS` — список разрешённых origin через запятую. По умолчанию разрешены `localhost:3000` и `localhost:5173` (а также адреса `127.0.0.1`).
+
+Необработанные ошибки логируются вместе с traceback и возвращают клиенту `500` с безопасным JSON `{"detail":"Внутренняя ошибка сервера."}`. Бизнес-ограничение: разрешено не более 50 активных задач. Создание или возврат задачи в активный статус сверх лимита возвращает `409`; завершённые задачи лимит не занимают. Неизвестная задача возвращает `404`, некорректные данные — `422`.
 
 Функцию также можно проверить в Swagger: откройте `GET /api/tasks/focus` и нажмите **Try it out** → **Execute**.
 

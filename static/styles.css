@@ -220,8 +220,26 @@ select:focus {
   margin-bottom: 0;
 }
 
-.filter-label {
-  min-width: 180px;
+.list-controls {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.pagination {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  margin-top: 18px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.pagination button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
 }
 
 .task-list {
@@ -304,9 +322,12 @@ select:focus {
     align-self: flex-start;
   }
 
-  .form-row label,
-  .filter-label {
+  .form-row label {
     width: 100%;
+  }
+
+  .list-controls {
+    grid-template-columns: 1fr;
   }
 
   .form-row .button {

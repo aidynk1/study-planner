@@ -64,8 +64,14 @@
             <p class="eyebrow">ТВОЙ СПИСОК</p>
             <h2 id="tasks-title">Задачи</h2>
           </div>
-          <label class="filter-label">
-            Показать
+        </div>
+        <div class="list-controls">
+          <label>
+            Поиск
+            <input id="task-search" type="search" maxlength="200" placeholder="Название или описание">
+          </label>
+          <label>
+            Статус
             <select id="status-filter">
               <option value="">Все задачи</option>
               <option value="planned">Запланированные</option>
@@ -73,9 +79,23 @@
               <option value="done">Готовые</option>
             </select>
           </label>
+          <label>
+            Сортировать
+            <select id="sort-order">
+              <option value="created_at:desc">Сначала новые</option>
+              <option value="created_at:asc">Сначала старые</option>
+              <option value="due_date:asc">По ближайшему дедлайну</option>
+              <option value="title:asc">По названию</option>
+            </select>
+          </label>
         </div>
         <p id="page-error" class="error" role="alert"></p>
         <div id="task-list" class="task-list" aria-live="polite"></div>
+        <div class="pagination">
+          <button id="previous-page" class="button button-secondary" type="button" disabled>Назад</button>
+          <span id="page-indicator" aria-live="polite"></span>
+          <button id="next-page" class="button button-secondary" type="button" disabled>Дальше</button>
+        </div>
       </section>
     </main>
   </body>
