@@ -6,8 +6,9 @@
 CRUD задач, дедлайны, статусы, поиск, фильтрация, сортировка и пагинация.
 Интерфейс работает с FastAPI и сохраняет данные в SQLite или PostgreSQL.
 
-**Демо:** [проект и исходный код](https://github.com/aidynk1/study-planner) |
-[портфолио](https://aidynk1.github.io/study-planner/portfolio.html)
+**Демо:** [Swagger на Render](https://study-planner-dvo4.onrender.com/docs) |
+[портфолио](https://aidynk1.github.io/study-planner/portfolio.html) |
+[исходный код](https://github.com/aidynk1/study-planner)
 
 ## Возможности
 
