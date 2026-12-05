@@ -1,5 +1,42 @@
 # Учебный планер
 
+[![Tests](https://github.com/aidynk1/study-planner/actions/workflows/tests.yml/badge.svg)](https://github.com/aidynk1/study-planner/actions/workflows/tests.yml)
+
+Полноценное веб-приложение для управления учебными задачами: регистрация и JWT-вход,
+CRUD задач, дедлайны, статусы, поиск, фильтрация, сортировка и пагинация.
+Интерфейс работает с FastAPI и сохраняет данные в SQLite или PostgreSQL.
+
+**Демо:** [проект и исходный код](https://github.com/aidynk1/study-planner) |
+[портфолио](https://aidynk1.github.io/study-planner/portfolio.html)
+
+## Возможности
+
+- Регистрация пользователя и вход по JWT-токену
+- Создание, просмотр, редактирование и удаление задач
+- Статусы `planned`, `in_progress`, `done`
+- Поиск по названию и описанию
+- Фильтрация, сортировка и пагинация
+- Блок «Фокус учёбы» для выбора следующей задачи
+- Ограничение на 50 активных задач
+- Интерактивная документация Swagger
+
+## Стек
+
+- Python 3.12
+- FastAPI и Pydantic
+- SQLAlchemy
+- SQLite / PostgreSQL
+- JWT и bcrypt
+- Docker и Docker Compose
+- Pytest
+- GitHub Actions
+
+## Интерфейс и Swagger
+
+Главная страница доступна по адресу `/`, а интерактивная API-документация — по адресу `/docs`.
+
+![Swagger API документация](docs/swagger.png)
+
 ## Идея проекта
 
 - Учебный планер — это веб-приложение, в котором студент может хранить учебные задачи и следить за их выполнением.

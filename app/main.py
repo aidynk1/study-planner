@@ -99,6 +99,10 @@ def create_app(database_path: str | None = None) -> FastAPI:
         description="API для создания и отслеживания учебных задач.",
         version="1.0.0",
         lifespan=lifespan,
+        openapi_tags=[
+            {"name": "Аутентификация", "description": "Регистрация и JWT-авторизация пользователей."},
+            {"name": "Задачи", "description": "Создание, поиск, изменение и удаление учебных задач."},
+        ],
     )
     cors_origins = [
         origin.strip()
@@ -153,6 +157,9 @@ def create_app(database_path: str | None = None) -> FastAPI:
         "/api/auth/register",
         response_model=auth.UserRead,
         status_code=status.HTTP_201_CREATED,
+        tags=["Аутентификация"],
+        summary="Зарегистрировать пользователя",
+        description="Создаёт пользователя с уникальным email и сохраняет bcrypt-хеш его пароля.",
     )
     @application.post("/api/register", include_in_schema=False)
     @application.post("/auth/register", include_in_schema=False)
@@ -162,7 +169,13 @@ def create_app(database_path: str | None = None) -> FastAPI:
     ):
         return auth.register_user(connection, payload)
 
-    @application.post("/api/auth/login", response_model=auth.TokenResponse)
+    @application.post(
+        "/api/auth/login",
+        response_model=auth.TokenResponse,
+        tags=["Аутентификация"],
+        summary="Войти и получить токен",
+        description="Проверяет email и пароль пользователя и возвращает JWT-токен на один час.",
+    )
     @application.post(
         "/api/login", response_model=auth.TokenResponse, include_in_schema=False
     )
@@ -193,7 +206,13 @@ def create_app(database_path: str | None = None) -> FastAPI:
                 "token_type": "bearer",
             }
 
-    @application.get("/api/auth/me", response_model=auth.UserRead)
+    @application.get(
+        "/api/auth/me",
+        response_model=auth.UserRead,
+        tags=["Аутентификация"],
+        summary="Получить профиль пользователя",
+        description="Возвращает данные пользователя по заголовку Authorization: Bearer <token>.",
+    )
     @application.get("/api/me", response_model=auth.UserRead, include_in_schema=False)
     @application.get(
         "/api/users/me", response_model=auth.UserRead, include_in_schema=False
@@ -205,7 +224,13 @@ def create_app(database_path: str | None = None) -> FastAPI:
     ):
         return auth.get_current_user(connection, authorization)
 
-    @application.get("/api/tasks", response_model=list[TaskRead])
+    @application.get(
+        "/api/tasks",
+        response_model=list[TaskRead],
+        tags=["Задачи"],
+        summary="Получить список задач",
+        description="Возвращает задачи с фильтрацией по статусу и поиску, пагинацией и сортировкой.",
+    )
     def list_tasks(
         response: Response,
         connection: Connection = Depends(database_dependency),
@@ -230,7 +255,12 @@ def create_app(database_path: str | None = None) -> FastAPI:
         )
 
     @application.post(
-        "/api/tasks", response_model=TaskRead, status_code=status.HTTP_201_CREATED
+        "/api/tasks",
+        response_model=TaskRead,
+        status_code=status.HTTP_201_CREATED,
+        tags=["Задачи"],
+        summary="Создать задачу",
+        description="Создаёт новую учебную задачу. Активных задач не может быть больше 50.",
     )
     def create_task(
         task: TaskCreate,
@@ -238,20 +268,38 @@ def create_app(database_path: str | None = None) -> FastAPI:
     ):
         return services.create_task(connection, task.model_dump())
 
-    @application.get("/api/tasks/focus", response_model=TaskFocus)
+    @application.get(
+        "/api/tasks/focus",
+        response_model=TaskFocus,
+        tags=["Задачи"],
+        summary="Получить задачу для фокуса",
+        description="Выбирает активную задачу с ближайшим дедлайном и объясняет причину выбора.",
+    )
     def study_focus(
         connection: Connection = Depends(database_dependency),
     ):
         return services.get_study_focus(connection)
 
-    @application.get("/api/tasks/{task_id}", response_model=TaskRead)
+    @application.get(
+        "/api/tasks/{task_id}",
+        response_model=TaskRead,
+        tags=["Задачи"],
+        summary="Получить задачу по ID",
+        description="Возвращает одну учебную задачу или сообщение 404, если задача не найдена.",
+    )
     def get_task(
         task_id: int,
         connection: Connection = Depends(database_dependency),
     ):
         return services.get_task(connection, task_id)
 
-    @application.put("/api/tasks/{task_id}", response_model=TaskRead)
+    @application.put(
+        "/api/tasks/{task_id}",
+        response_model=TaskRead,
+        tags=["Задачи"],
+        summary="Полностью заменить задачу",
+        description="Замена всех редактируемых полей задачи. Не переданные необязательные поля сбрасываются.",
+    )
     def replace_task(
         task_id: int,
         task: TaskReplace,
@@ -259,7 +307,13 @@ def create_app(database_path: str | None = None) -> FastAPI:
     ):
         return services.replace_task(connection, task_id, task.model_dump())
 
-    @application.patch("/api/tasks/{task_id}", response_model=TaskRead)
+    @application.patch(
+        "/api/tasks/{task_id}",
+        response_model=TaskRead,
+        tags=["Задачи"],
+        summary="Изменить задачу частично",
+        description="Обновляет только переданные поля задачи, сохраняя остальные значения.",
+    )
     def update_task(
         task_id: int,
         task: TaskUpdate,
@@ -270,7 +324,11 @@ def create_app(database_path: str | None = None) -> FastAPI:
         )
 
     @application.delete(
-        "/api/tasks/{task_id}", status_code=status.HTTP_204_NO_CONTENT
+        "/api/tasks/{task_id}",
+        status_code=status.HTTP_204_NO_CONTENT,
+        tags=["Задачи"],
+        summary="Удалить задачу",
+        description="Удаляет задачу по идентификатору и возвращает статус 204 без тела ответа.",
     )
     def delete_task(
         task_id: int,
