@@ -21,6 +21,10 @@ body {
   min-width: 320px;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 button,
 input,
 textarea,
@@ -46,6 +50,19 @@ select {
 
 .header {
   margin-bottom: 28px;
+}
+
+.view-tabs {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 24px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.view-tabs button[aria-pressed="true"] {
+  color: #fff;
+  background: var(--accent);
 }
 
 .eyebrow {
@@ -95,11 +112,56 @@ h2 {
 }
 
 .summary {
+  display: grid;
+  gap: 8px;
   flex: none;
   padding: 12px 16px;
   color: #56627a;
   font-size: 14px;
   font-weight: 700;
+}
+
+.auth-screen {
+  display: grid;
+  min-height: 100vh;
+  place-items: center;
+  padding: 24px;
+}
+
+.auth-card {
+  width: min(440px, 100%);
+  padding: 30px;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: #fff;
+  box-shadow: 0 12px 36px rgb(22 38 68 / 7%);
+}
+
+.auth-card h1 {
+  margin-bottom: 8px;
+}
+
+.auth-card .subtitle {
+  margin-bottom: 24px;
+}
+
+.auth-card .button {
+  width: 100%;
+}
+
+.text-button {
+  border: 0;
+  padding: 0;
+  color: var(--accent-dark);
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.auth-card > .text-button {
+  margin-top: 16px;
 }
 
 .panel {
@@ -187,12 +249,65 @@ select:focus {
   margin-bottom: 32px;
 }
 
+.focus-today {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 0 0 16px;
+  color: #56627a;
+}
+
+.focus-today .eyebrow {
+  margin: 0;
+}
+
 .focus-section .section-heading {
   margin-bottom: 14px;
 }
 
 .focus-section .section-heading h2 {
   margin-bottom: 0;
+}
+
+.focus-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.timer-card {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 12px 20px;
+  margin-bottom: 16px;
+  padding: 18px 20px;
+  border: 1px solid #d5e5d7;
+  border-radius: 16px;
+  background: #f5fbf4;
+}
+
+.timer-card h3 {
+  margin: 0 0 6px;
+}
+
+.timer-card .eyebrow {
+  margin-bottom: 6px;
+}
+
+.timer-card .task-actions,
+.timer-card .error {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+.timer-clock {
+  margin: 0;
+  color: #28643a;
+  font-size: clamp(26px, 5vw, 38px);
+  font-variant-numeric: tabular-nums;
+  font-weight: 800;
+  letter-spacing: 0.04em;
 }
 
 .focus-card {
@@ -203,6 +318,14 @@ select:focus {
 
 .focus-card .task-date {
   margin: 8px 0;
+}
+
+.focus-card .task-description {
+  margin: 8px 0;
+}
+
+.session-task-description {
+  margin: 6px 0;
 }
 
 .focus-reason {
@@ -263,6 +386,22 @@ select:focus {
   overflow-wrap: anywhere;
 }
 
+.task-description-details {
+  margin-top: 10px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.task-description-details summary {
+  width: fit-content;
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.description-input {
+  min-height: 44px;
+}
+
 .task-date {
   margin: 0;
   font-size: 13px;
@@ -320,6 +459,26 @@ select:focus {
 
   .summary {
     align-self: flex-start;
+  }
+
+  .focus-actions {
+    width: 100%;
+  }
+
+  .view-tabs .button {
+    flex: 1;
+  }
+
+  .focus-actions .button {
+    flex: 1;
+  }
+
+  .timer-card {
+    grid-template-columns: 1fr;
+  }
+
+  .timer-clock {
+    grid-row: 2;
   }
 
   .form-row label {

@@ -1,11 +1,18 @@
-from datetime import date
+from datetime import date, datetime, timezone
 
 import pytest
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.models import Base, Task, User, create_database_engine
+from app.models import (
+    Base,
+    StudySession,
+    StudySessionSegment,
+    Task,
+    User,
+    create_database_engine,
+)
 from seed import seed_database
 
 
@@ -72,5 +79,47 @@ def test_task_status_is_limited_to_supported_values(tmp_path):
         with pytest.raises(IntegrityError):
             session.commit()
         session.rollback()
+
+    engine.dispose()
+
+
+def test_study_session_models_and_single_active_session_constraint(tmp_path):
+    database_url = f"sqlite:///{(tmp_path / 'sessions.db').as_posix()}"
+    engine = create_database_engine(database_url)
+    Base.metadata.create_all(engine)
+
+    with Session(engine) as session:
+        user = User(name="Тест", email="session@example.com")
+        session.add(user)
+        session.flush()
+        running = StudySession(
+            user_id=user.id,
+            status="running",
+            last_resumed_at=datetime.now(timezone.utc),
+        )
+        session.add(running)
+        session.commit()
+
+        session.add(StudySession(user_id=user.id, status="paused"))
+        with pytest.raises(IntegrityError):
+            session.commit()
+        session.rollback()
+
+        running.status = "completed"
+        running.ended_at = datetime.now(timezone.utc)
+        session.add(StudySession(user_id=user.id, status="paused"))
+        session.commit()
+
+        session.add(
+            StudySessionSegment(
+                session_id=running.id,
+                started_at=running.started_at,
+                ended_at=running.ended_at,
+            )
+        )
+        session.commit()
+        assert session.scalar(
+            select(func.count()).select_from(StudySessionSegment)
+        ) == 1
 
     engine.dispose()

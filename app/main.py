@@ -4,7 +4,7 @@ import tempfile
 from contextlib import asynccontextmanager
 from datetime import date, datetime
 from pathlib import Path
-from typing import Annotated, Iterator, Literal
+from typing import Annotated, Any, Iterator, Literal
 
 from fastapi import (
     Depends,
@@ -58,6 +58,7 @@ class TaskRead(BaseModel):
     description: str
     due_date: date | None
     status: TaskStatus
+    study_seconds: int = 0
     created_at: datetime
     updated_at: datetime
 
@@ -65,6 +66,30 @@ class TaskRead(BaseModel):
 class TaskFocus(BaseModel):
     task: TaskRead
     reason: str
+
+
+StudySessionStatus = Literal["running", "paused", "completed"]
+
+
+class StudySessionStart(BaseModel):
+    task_id: int | None = None
+
+
+class StudySessionRead(BaseModel):
+    id: int
+    task_id: int | None
+    task_title: str | None
+    status: StudySessionStatus
+    started_at: datetime
+    accumulated_seconds: int
+    last_resumed_at: datetime | None
+    ended_at: datetime | None
+    elapsed_seconds: int
+
+
+class StudyTodayRead(BaseModel):
+    date: date
+    seconds: int
 
 
 def create_app(database_path: str | None = None) -> FastAPI:
@@ -96,12 +121,22 @@ def create_app(database_path: str | None = None) -> FastAPI:
 
     application = FastAPI(
         title="Учебный планер API",
-        description="API для создания и отслеживания учебных задач.",
-        version="1.0.0",
+        description="API для задач и учёта времени учебных сессий.",
+        version="1.1.0",
         lifespan=lifespan,
         openapi_tags=[
-            {"name": "Аутентификация", "description": "Регистрация и JWT-авторизация пользователей."},
-            {"name": "Задачи", "description": "Создание, поиск, изменение и удаление учебных задач."},
+            {
+                "name": "Аутентификация",
+                "description": "Регистрация и JWT-авторизация пользователей.",
+            },
+            {
+                "name": "Задачи",
+                "description": "Создание, поиск, изменение и удаление учебных задач.",
+            },
+            {
+                "name": "Учебные сессии",
+                "description": "Запуск, пауза, продолжение и завершение таймера учёбы.",
+            },
         ],
     )
     cors_origins = [
@@ -148,6 +183,14 @@ def create_app(database_path: str | None = None) -> FastAPI:
     def database_dependency() -> Iterator[Connection]:
         with services.get_connection(engine) as connection:
             yield connection
+
+    def authenticated_user(
+        authorization: Annotated[str | None, Header()] = None,
+        connection: Connection = Depends(database_dependency),
+    ) -> dict[str, Any]:
+        user = auth.get_current_user(connection, authorization)
+        connection.rollback()
+        return user
 
     @application.get("/", include_in_schema=False)
     def index():
@@ -234,6 +277,7 @@ def create_app(database_path: str | None = None) -> FastAPI:
     def list_tasks(
         response: Response,
         connection: Connection = Depends(database_dependency),
+        user: dict[str, Any] = Depends(authenticated_user),
         task_status: Annotated[TaskStatus | None, Query(alias="status")] = None,
         limit: Annotated[int, Query(ge=1, le=100)] = 20,
         offset: Annotated[int, Query(ge=0)] = 0,
@@ -242,10 +286,11 @@ def create_app(database_path: str | None = None) -> FastAPI:
         search: Annotated[str | None, Query(max_length=200)] = None,
     ):
         response.headers["X-Total-Count"] = str(
-            services.count_tasks(connection, task_status, search)
+            services.count_tasks(connection, user["id"], task_status, search)
         )
         return services.list_tasks(
             connection,
+            user["id"],
             task_status=task_status,
             limit=limit,
             offset=offset,
@@ -265,8 +310,9 @@ def create_app(database_path: str | None = None) -> FastAPI:
     def create_task(
         task: TaskCreate,
         connection: Connection = Depends(database_dependency),
+        user: dict[str, Any] = Depends(authenticated_user),
     ):
-        return services.create_task(connection, task.model_dump())
+        return services.create_task(connection, user["id"], task.model_dump())
 
     @application.get(
         "/api/tasks/focus",
@@ -277,8 +323,103 @@ def create_app(database_path: str | None = None) -> FastAPI:
     )
     def study_focus(
         connection: Connection = Depends(database_dependency),
+        user: dict[str, Any] = Depends(authenticated_user),
     ):
-        return services.get_study_focus(connection)
+        return services.get_study_focus(connection, user["id"])
+
+    @application.get(
+        "/api/study-sessions/active",
+        response_model=StudySessionRead | None,
+        tags=["Учебные сессии"],
+        summary="Получить текущую учебную сессию",
+        description="Возвращает активную или приостановленную сессию текущего пользователя.",
+    )
+    def active_study_session(
+        connection: Connection = Depends(database_dependency),
+        user: dict[str, Any] = Depends(authenticated_user),
+    ):
+        return services.get_active_session(connection, user["id"])
+
+    @application.get(
+        "/api/study-sessions/today",
+        response_model=StudyTodayRead,
+        tags=["Учебные сессии"],
+        summary="Получить время учёбы за локальный день",
+        description="Считает закрытые отрезки сессий внутри границ дня из часового пояса браузера.",
+    )
+    def today_study_time(
+        local_date: date,
+        day_start: datetime,
+        next_day_start: datetime,
+        connection: Connection = Depends(database_dependency),
+        user: dict[str, Any] = Depends(authenticated_user),
+    ):
+        return services.get_today_study_seconds(
+            connection,
+            user["id"],
+            local_date,
+            day_start,
+            next_day_start,
+        )
+
+    @application.post(
+        "/api/study-sessions",
+        response_model=StudySessionRead,
+        status_code=status.HTTP_201_CREATED,
+        tags=["Учебные сессии"],
+        summary="Запустить учебную сессию",
+        description="Запускает сессию с задачей или без неё; у пользователя может быть только одна активная сессия.",
+    )
+    def start_study_session(
+        payload: StudySessionStart,
+        connection: Connection = Depends(database_dependency),
+        user: dict[str, Any] = Depends(authenticated_user),
+    ):
+        return services.start_study_session(
+            connection, user["id"], payload.task_id
+        )
+
+    @application.post(
+        "/api/study-sessions/{session_id}/pause",
+        response_model=StudySessionRead,
+        tags=["Учебные сессии"],
+        summary="Приостановить учебную сессию",
+        description="Останавливает начисление времени и сохраняет завершённый отрезок занятия.",
+    )
+    def pause_study_session(
+        session_id: int,
+        connection: Connection = Depends(database_dependency),
+        user: dict[str, Any] = Depends(authenticated_user),
+    ):
+        return services.pause_study_session(connection, user["id"], session_id)
+
+    @application.post(
+        "/api/study-sessions/{session_id}/resume",
+        response_model=StudySessionRead,
+        tags=["Учебные сессии"],
+        summary="Продолжить учебную сессию",
+        description="Возобновляет отсчёт ранее приостановленной сессии.",
+    )
+    def resume_study_session(
+        session_id: int,
+        connection: Connection = Depends(database_dependency),
+        user: dict[str, Any] = Depends(authenticated_user),
+    ):
+        return services.resume_study_session(connection, user["id"], session_id)
+
+    @application.post(
+        "/api/study-sessions/{session_id}/complete",
+        response_model=StudySessionRead,
+        tags=["Учебные сессии"],
+        summary="Завершить учебную сессию",
+        description="Фиксирует итоговое время и начисляет его связанной задаче.",
+    )
+    def complete_study_session(
+        session_id: int,
+        connection: Connection = Depends(database_dependency),
+        user: dict[str, Any] = Depends(authenticated_user),
+    ):
+        return services.complete_study_session(connection, user["id"], session_id)
 
     @application.get(
         "/api/tasks/{task_id}",
@@ -290,8 +431,9 @@ def create_app(database_path: str | None = None) -> FastAPI:
     def get_task(
         task_id: int,
         connection: Connection = Depends(database_dependency),
+        user: dict[str, Any] = Depends(authenticated_user),
     ):
-        return services.get_task(connection, task_id)
+        return services.get_task(connection, user["id"], task_id)
 
     @application.put(
         "/api/tasks/{task_id}",
@@ -304,8 +446,11 @@ def create_app(database_path: str | None = None) -> FastAPI:
         task_id: int,
         task: TaskReplace,
         connection: Connection = Depends(database_dependency),
+        user: dict[str, Any] = Depends(authenticated_user),
     ):
-        return services.replace_task(connection, task_id, task.model_dump())
+        return services.replace_task(
+            connection, user["id"], task_id, task.model_dump()
+        )
 
     @application.patch(
         "/api/tasks/{task_id}",
@@ -318,9 +463,10 @@ def create_app(database_path: str | None = None) -> FastAPI:
         task_id: int,
         task: TaskUpdate,
         connection: Connection = Depends(database_dependency),
+        user: dict[str, Any] = Depends(authenticated_user),
     ):
         return services.update_task(
-            connection, task_id, task.model_dump(exclude_unset=True)
+            connection, user["id"], task_id, task.model_dump(exclude_unset=True)
         )
 
     @application.delete(
@@ -333,8 +479,9 @@ def create_app(database_path: str | None = None) -> FastAPI:
     def delete_task(
         task_id: int,
         connection: Connection = Depends(database_dependency),
+        user: dict[str, Any] = Depends(authenticated_user),
     ):
-        services.delete_task(connection, task_id)
+        services.delete_task(connection, user["id"], task_id)
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     return application
