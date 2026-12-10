@@ -1,19 +1,53 @@
 import logging
 import os
 import sqlite3
-from datetime import date, timedelta
+from contextlib import contextmanager
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
 
 os.environ["SECRET_KEY"] = "test-only-secret-key-with-at-least-32-chars"
 
+from app import auth, services
+from app.auth import RegisterRequest
 from app.main import create_app
 
 
-def make_client(tmp_path):
+@contextmanager
+def make_client(tmp_path, authenticated=True):
     app = create_app(str(tmp_path / "test.db"))
-    return TestClient(app)
+    with TestClient(app) as client:
+        if authenticated:
+            registered = client.post(
+                "/api/auth/register",
+                json={
+                    "name": "Тестовый пользователь",
+                    "email": "default@example.com",
+                    "password": "test-password",
+                },
+            )
+            assert registered.status_code == 201
+            token = client.post(
+                "/api/auth/login",
+                json={
+                    "email": "default@example.com",
+                    "password": "test-password",
+                },
+            ).json()["access_token"]
+            client.headers.update({"Authorization": f"Bearer {token}"})
+        yield client
+
+
+def local_day_query():
+    local_now = datetime.now().astimezone()
+    day_start = local_now.replace(hour=0, minute=0, second=0, microsecond=0)
+    next_day_start = day_start + timedelta(days=1)
+    return {
+        "local_date": local_now.date().isoformat(),
+        "day_start": day_start.isoformat(),
+        "next_day_start": next_day_start.isoformat(),
+    }
 
 
 def test_task_crud_and_filter(tmp_path):
@@ -83,6 +117,280 @@ def test_task_crud_and_filter(tmp_path):
         assert client.get(f"/api/tasks/{task_id}").status_code == 404
         with sqlite3.connect(tmp_path / "test.db") as connection:
             assert connection.execute("SELECT COUNT(*) FROM tasks").fetchone()[0] == 0
+
+
+def test_task_and_timer_endpoints_require_authentication(tmp_path):
+    with make_client(tmp_path, authenticated=False) as client:
+        assert client.get("/api/tasks").status_code == 401
+        assert client.get("/api/tasks/focus").status_code == 401
+        assert client.get("/api/study-sessions/active").status_code == 401
+        assert client.post("/api/tasks", json={"title": "Закрытая задача"}).status_code == 401
+        assert client.post("/api/study-sessions", json={}).status_code == 401
+
+
+def test_legacy_tasks_require_explicit_owner_migration(tmp_path, monkeypatch):
+    database_path = tmp_path / "test.db"
+    with sqlite3.connect(database_path) as connection:
+        connection.execute(
+            """
+            CREATE TABLE tasks (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                due_date TEXT,
+                status TEXT NOT NULL DEFAULT 'planned',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO tasks
+                (title, description, status, created_at, updated_at)
+            VALUES ('Старая общая задача', '', 'planned', '2026-01-01', '2026-01-01')
+            """
+        )
+
+    with pytest.raises(RuntimeError, match="migrate_legacy_tasks.py"):
+        with TestClient(create_app(str(database_path))):
+            pass
+
+    engine = services.create_database_engine(str(database_path))
+    services.initialize_database(engine, allow_unowned_tasks=True)
+    with services.get_connection(engine) as connection:
+        auth.register_user(
+            connection,
+            RegisterRequest(
+                name="Владелец архива",
+                email="legacy-owner@example.com",
+                password="legacy-password",
+            ),
+        )
+    engine.dispose()
+
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setenv("DATABASE_PATH", str(database_path))
+    from migrate_legacy_tasks import migrate_legacy_tasks
+
+    assert migrate_legacy_tasks("legacy-owner@example.com") == 1
+
+    with make_client(tmp_path) as client:
+        token = client.post(
+            "/api/auth/login",
+            json={
+                "email": "legacy-owner@example.com",
+                "password": "legacy-password",
+            },
+        ).json()["access_token"]
+        response = client.get(
+            "/api/tasks",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        assert [task["title"] for task in response.json()] == [
+            "Старая общая задача"
+        ]
+
+
+def test_tasks_and_focus_are_isolated_between_users(tmp_path):
+    with make_client(tmp_path) as client:
+        own_task = client.post(
+            "/api/tasks", json={"title": "Личная задача"}
+        ).json()
+        registered = client.post(
+            "/api/auth/register",
+            json={
+                "name": "Другой пользователь",
+                "email": "other@example.com",
+                "password": "other-password",
+            },
+        )
+        assert registered.status_code == 201
+        other_token = client.post(
+            "/api/auth/login",
+            json={"email": "other@example.com", "password": "other-password"},
+        ).json()["access_token"]
+        other_headers = {"Authorization": f"Bearer {other_token}"}
+
+        assert client.get("/api/tasks", headers=other_headers).json() == []
+        assert client.get(
+            f"/api/tasks/{own_task['id']}", headers=other_headers
+        ).status_code == 404
+        assert client.patch(
+            f"/api/tasks/{own_task['id']}",
+            headers=other_headers,
+            json={"title": "Чужая задача"},
+        ).status_code == 404
+        assert client.delete(
+            f"/api/tasks/{own_task['id']}", headers=other_headers
+        ).status_code == 404
+        assert client.get("/api/tasks/focus", headers=other_headers).status_code == 404
+
+        other_task = client.post(
+            "/api/tasks",
+            headers=other_headers,
+            json={"title": "Задача второго пользователя"},
+        ).json()
+        assert client.get(
+            "/api/tasks/focus", headers=other_headers
+        ).json()["task"]["id"] == other_task["id"]
+        assert client.get("/api/tasks").json()[0]["id"] == own_task["id"]
+
+
+def test_study_session_lifecycle_and_daily_total(tmp_path):
+    with make_client(tmp_path) as client:
+        task = client.post(
+            "/api/tasks", json={"title": "Подготовиться к экзамену"}
+        ).json()
+        started = client.post(
+            "/api/study-sessions", json={"task_id": task["id"]}
+        )
+        assert started.status_code == 201
+        session_id = started.json()["id"]
+        assert started.json()["status"] == "running"
+        assert client.get("/api/study-sessions/active").json()["id"] == session_id
+        assert client.post("/api/study-sessions", json={}).status_code == 409
+        assert client.get(f"/api/tasks/{task['id']}").json()["status"] == "in_progress"
+
+        first_resume = (
+            datetime.now(timezone.utc) - timedelta(seconds=35)
+        ).isoformat()
+        with sqlite3.connect(tmp_path / "test.db") as connection:
+            connection.execute(
+                "UPDATE study_sessions SET last_resumed_at = ? WHERE id = ?",
+                (first_resume, session_id),
+            )
+            connection.commit()
+
+        paused = client.post(f"/api/study-sessions/{session_id}/pause")
+        assert paused.status_code == 200
+        assert paused.json()["status"] == "paused"
+        assert paused.json()["elapsed_seconds"] >= 34
+        assert client.post("/api/study-sessions", json={}).status_code == 409
+        assert client.get(
+            "/api/study-sessions/today", params=local_day_query()
+        ).json()["seconds"] == 0
+
+        resumed = client.post(f"/api/study-sessions/{session_id}/resume")
+        assert resumed.status_code == 200
+        assert resumed.json()["status"] == "running"
+        second_resume = (
+            datetime.now(timezone.utc) - timedelta(seconds=40)
+        ).isoformat()
+        with sqlite3.connect(tmp_path / "test.db") as connection:
+            connection.execute(
+                "UPDATE study_sessions SET last_resumed_at = ? WHERE id = ?",
+                (second_resume, session_id),
+            )
+            connection.commit()
+
+        completed = client.post(f"/api/study-sessions/{session_id}/complete")
+        assert completed.status_code == 200
+        assert completed.json()["status"] == "completed"
+        assert completed.json()["accumulated_seconds"] >= 73
+        assert client.get("/api/study-sessions/active").json() is None
+        assert client.get(f"/api/tasks/{task['id']}").json()["study_seconds"] == (
+            completed.json()["accumulated_seconds"]
+        )
+
+        today = client.get(
+            "/api/study-sessions/today",
+            params=local_day_query(),
+        )
+        assert today.status_code == 200
+        assert today.json()["seconds"] >= 73
+
+
+def test_daily_total_uses_local_midnight_not_utc_midnight(tmp_path):
+    with make_client(tmp_path) as client:
+        user_id = client.get("/api/auth/me").json()["id"]
+        local_timezone = timezone(timedelta(hours=5))
+        local_midnight = datetime(2026, 7, 14, tzinfo=local_timezone)
+        segment_start = local_midnight - timedelta(seconds=60)
+        segment_end = local_midnight + timedelta(seconds=60)
+        with sqlite3.connect(tmp_path / "test.db") as connection:
+            cursor = connection.execute(
+                """
+                INSERT INTO study_sessions
+                    (user_id, task_id, status, started_at, accumulated_seconds,
+                     last_resumed_at, ended_at)
+                VALUES (?, NULL, 'completed', ?, 120, NULL, ?)
+                """,
+                (
+                    user_id,
+                    segment_start.astimezone(timezone.utc).isoformat(),
+                    segment_end.astimezone(timezone.utc).isoformat(),
+                ),
+            )
+            connection.execute(
+                """
+                INSERT INTO study_session_segments
+                    (session_id, started_at, ended_at)
+                VALUES (?, ?, ?)
+                """,
+                (
+                    cursor.lastrowid,
+                    segment_start.astimezone(timezone.utc).isoformat(),
+                    segment_end.astimezone(timezone.utc).isoformat(),
+                ),
+            )
+
+        current_local_day = client.get(
+            "/api/study-sessions/today",
+            params={
+                "local_date": "2026-07-14",
+                "day_start": local_midnight.isoformat(),
+                "next_day_start": (local_midnight + timedelta(days=1)).isoformat(),
+            },
+        )
+        previous_local_day = client.get(
+            "/api/study-sessions/today",
+            params={
+                "local_date": "2026-07-13",
+                "day_start": (local_midnight - timedelta(days=1)).isoformat(),
+                "next_day_start": local_midnight.isoformat(),
+            },
+        )
+
+        assert current_local_day.json()["seconds"] == 60
+        assert previous_local_day.json()["seconds"] == 60
+
+
+def test_session_and_task_access_are_isolated_between_users(tmp_path):
+    with make_client(tmp_path) as client:
+        own_task = client.post(
+            "/api/tasks", json={"title": "Моя задача"}
+        ).json()
+        own_session = client.post(
+            "/api/study-sessions", json={"task_id": own_task["id"]}
+        ).json()
+
+        client.post(
+            "/api/auth/register",
+            json={
+                "name": "Второй",
+                "email": "second@example.com",
+                "password": "second-password",
+            },
+        )
+        second_token = client.post(
+            "/api/auth/login",
+            json={"email": "second@example.com", "password": "second-password"},
+        ).json()["access_token"]
+        second_headers = {"Authorization": f"Bearer {second_token}"}
+
+        assert client.get(
+            "/api/study-sessions/active", headers=second_headers
+        ).json() is None
+        assert client.post(
+            f"/api/study-sessions/{own_session['id']}/pause",
+            headers=second_headers,
+        ).status_code == 404
+        assert client.post(
+            "/api/study-sessions",
+            headers=second_headers,
+            json={"task_id": own_task["id"]},
+        ).status_code == 404
 
 
 def test_invalid_task_data_is_rejected(tmp_path):
@@ -181,7 +489,7 @@ def test_homepage_and_api_documentation_are_available(tmp_path):
 
 
 def test_jwt_registration_login_and_protected_endpoint(tmp_path):
-    with make_client(tmp_path) as client:
+    with make_client(tmp_path, authenticated=False) as client:
         assert client.get("/api/auth/me").status_code == 401
         assert client.get(
             "/api/auth/me", headers={"Authorization": "Bearer invalid"}
@@ -308,8 +616,24 @@ def test_unexpected_error_is_logged_and_returns_safe_json(
     with TestClient(app, raise_server_exceptions=False) as client, caplog.at_level(
         logging.ERROR
     ):
+        client.post(
+            "/api/auth/register",
+            json={
+                "name": "Тест",
+                "email": "failure@example.com",
+                "password": "test-password",
+            },
+        )
+        token = client.post(
+            "/api/auth/login",
+            json={"email": "failure@example.com", "password": "test-password"},
+        ).json()["access_token"]
         response = client.get(
-            "/api/tasks", headers={"Origin": "http://localhost:5173"}
+            "/api/tasks",
+            headers={
+                "Origin": "http://localhost:5173",
+                "Authorization": f"Bearer {token}",
+            },
         )
 
     assert response.status_code == 500

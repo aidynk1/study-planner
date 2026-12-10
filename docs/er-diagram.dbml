@@ -1,11 +1,9 @@
 
-// Итерация 1: docs/er-diagram-v1.dbml — сущности и связь 1:N.
-// Итерация 2: docs/er-diagram-v2.dbml — поля, дедлайн и статус.
-// Итерация 3: docs/er-diagram-v3.dbml — updated_at, индексы и каскадное удаление.
 Table users {
   id integer [pk, increment]
   name varchar(100) [not null]
   email varchar(254) [not null, unique]
+  password_hash varchar(60) [note: 'API registrations store a bcrypt hash; nullable in seed-only database']
   created_at timestamp [not null]
   updated_at timestamp [not null]
 }
@@ -17,6 +15,7 @@ Table tasks {
   description text [not null, default: '']
   due_date date
   status varchar(20) [not null, default: 'planned', note: 'planned | in_progress | done']
+  study_seconds integer [not null, default: 0]
   created_at timestamp [not null]
   updated_at timestamp [not null]
 
@@ -30,4 +29,33 @@ Table tasks {
   }
 }
 
+Table study_sessions {
+  id integer [pk, increment]
+  user_id integer [not null]
+  task_id integer
+  status varchar(20) [not null, note: 'running | paused | completed; at most one running or paused session per user']
+  started_at timestamp [not null]
+  accumulated_seconds integer [not null, default: 0]
+  last_resumed_at timestamp
+  ended_at timestamp
+
+  checks {
+    `status IN ('running', 'paused', 'completed')` [name: 'ck_study_sessions_status']
+  }
+
+  indexes {
+    (user_id, started_at) [name: 'ix_study_sessions_user_started']
+  }
+}
+
+Table study_session_segments {
+  id integer [pk, increment]
+  session_id integer [not null]
+  started_at timestamp [not null]
+  ended_at timestamp [not null]
+}
+
 Ref: tasks.user_id > users.id [delete: cascade]
+Ref: study_sessions.user_id > users.id [delete: cascade]
+Ref: study_sessions.task_id > tasks.id [delete: set null]
+Ref: study_session_segments.session_id > study_sessions.id [delete: cascade]

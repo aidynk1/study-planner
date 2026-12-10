@@ -5,11 +5,36 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#f7f7fb">
     <title>Учебный планер</title>
-    <link rel="stylesheet" href="/static/styles.css?v=2">
-    <script src="/static/app.js?v=2" defer></script>
+    <link rel="stylesheet" href="/static/styles.css?v=5">
+    <script src="/static/app.js?v=5" defer></script>
   </head>
   <body>
-    <main class="page">
+    <section id="auth-screen" class="auth-screen">
+      <div class="auth-card">
+        <p class="eyebrow">ТВОЙ УЧЕБНЫЙ ПРОЕКТ</p>
+        <h1 id="auth-title">Вход</h1>
+        <p class="subtitle">Войди, чтобы видеть свои задачи и сохранять занятия.</p>
+        <form id="auth-form">
+          <label id="auth-name-field" hidden>
+            Имя
+            <input name="name" maxlength="100" autocomplete="name">
+          </label>
+          <label>
+            Email
+            <input name="email" type="email" maxlength="254" autocomplete="email" required>
+          </label>
+          <label>
+            Пароль
+            <input name="password" type="password" maxlength="128" autocomplete="current-password" required>
+          </label>
+          <button id="auth-submit" class="button button-primary" type="submit">Войти</button>
+          <p id="auth-error" class="error" role="alert"></p>
+        </form>
+        <button id="auth-toggle" class="text-button" type="button">Создать аккаунт</button>
+      </div>
+    </section>
+
+    <main id="app-screen" class="page" hidden>
       <header class="header">
         <div>
           <p class="eyebrow">ТВОЙ УЧЕБНЫЙ ПРОЕКТ</p>
@@ -18,85 +43,122 @@
         </div>
         <div class="summary" aria-live="polite">
           <span id="task-count">0 задач</span>
+          <button id="logout" class="text-button" type="button">Выйти</button>
         </div>
       </header>
 
-      <section class="focus-section" aria-labelledby="study-focus-title">
-        <div class="section-heading">
-          <div>
-            <p class="eyebrow">СЛЕДУЮЩИЙ ШАГ</p>
-            <h2 id="study-focus-title">Фокус учёбы</h2>
-          </div>
-          <button id="refresh-focus" class="button button-secondary" type="button">
-            Обновить фокус
-          </button>
-        </div>
-        <div id="study-focus" aria-live="polite">
-          <p class="empty-state">Подбираем задачу для фокуса…</p>
-        </div>
-      </section>
+      <nav class="view-tabs" aria-label="Основные разделы">
+        <button id="focus-tab" class="button button-secondary" type="button" aria-controls="focus-view" aria-pressed="true">
+          Фокус
+        </button>
+        <button id="tasks-tab" class="button button-secondary" type="button" aria-controls="tasks-view" aria-pressed="false">
+          Задачи
+        </button>
+      </nav>
 
-      <section class="panel" aria-labelledby="new-task-title">
-        <h2 id="new-task-title">Новая задача</h2>
-        <form id="task-form">
-          <label>
-            Название
-            <input name="title" maxlength="200" placeholder="Например, подготовить доклад" required>
-          </label>
-          <label>
-            Описание
-            <textarea name="description" maxlength="2000" rows="3" placeholder="Что нужно сделать?"></textarea>
-          </label>
-          <div class="form-row">
+      <div id="focus-view">
+        <section class="focus-section" aria-labelledby="study-focus-title">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">СЛЕДУЮЩИЙ ШАГ</p>
+              <h2 id="study-focus-title">Фокус учёбы</h2>
+            </div>
+            <div class="focus-actions">
+              <button id="start-free-session" class="button button-primary" type="button">
+                Учиться без задачи
+              </button>
+              <button id="refresh-focus" class="button button-secondary" type="button">
+                Обновить фокус
+              </button>
+            </div>
+          </div>
+          <div class="focus-today" aria-live="polite">
+            <span class="eyebrow">СЕГОДНЯ</span>
+            <strong id="today-study-time">0 мин занятий</strong>
+          </div>
+          <div id="active-session" class="timer-card" aria-live="polite" hidden>
+            <div>
+              <p class="eyebrow">СЕССИЯ ФОКУСА</p>
+              <h3 id="session-task-title">Без задачи</h3>
+              <p id="session-task-description" class="task-description session-task-description" hidden></p>
+              <p id="session-state" class="task-date"></p>
+            </div>
+            <p id="timer-clock" class="timer-clock">00:00:00</p>
+            <div class="task-actions">
+              <button id="session-toggle" class="button button-secondary" type="button">Пауза</button>
+              <button id="session-complete" class="button button-primary" type="button">Завершить</button>
+            </div>
+            <p id="session-message" class="error" role="status"></p>
+          </div>
+          <div id="study-focus" aria-live="polite">
+            <p class="empty-state">Подбираем задачу для фокуса…</p>
+          </div>
+        </section>
+      </div>
+
+      <div id="tasks-view" hidden>
+        <section class="panel" aria-labelledby="new-task-title">
+          <h2 id="new-task-title">Новая задача</h2>
+          <form id="task-form">
             <label>
-              Дедлайн
-              <input name="due_date" type="date">
+              Название
+              <input name="title" maxlength="200" placeholder="Например, подготовить доклад" required>
             </label>
-            <button class="button button-primary" type="submit">Добавить задачу</button>
-          </div>
-          <p id="form-error" class="error" role="alert"></p>
-        </form>
-      </section>
+            <label>
+              Описание (необязательно)
+              <textarea class="description-input" name="description" maxlength="2000" rows="1" placeholder="Коротко: что нужно сделать?"></textarea>
+            </label>
+            <div class="form-row">
+              <label>
+                Дедлайн
+                <input name="due_date" type="date">
+              </label>
+              <button class="button button-primary" type="submit">Добавить задачу</button>
+            </div>
+            <p id="form-error" class="error" role="alert"></p>
+          </form>
+        </section>
 
-      <section class="tasks-section" aria-labelledby="tasks-title">
-        <div class="section-heading">
-          <div>
-            <p class="eyebrow">ТВОЙ СПИСОК</p>
-            <h2 id="tasks-title">Задачи</h2>
+        <section class="tasks-section" aria-labelledby="tasks-title">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">ТВОЙ СПИСОК</p>
+              <h2 id="tasks-title">Задачи</h2>
+            </div>
           </div>
-        </div>
-        <div class="list-controls">
-          <label>
-            Поиск
-            <input id="task-search" type="search" maxlength="200" placeholder="Название или описание">
-          </label>
-          <label>
-            Статус
-            <select id="status-filter">
-              <option value="">Все задачи</option>
-              <option value="planned">Запланированные</option>
-              <option value="in_progress">В работе</option>
-              <option value="done">Готовые</option>
-            </select>
-          </label>
-          <label>
-            Сортировать
-            <select id="sort-order">
-              <option value="created_at:desc">Сначала новые</option>
-              <option value="created_at:asc">Сначала старые</option>
-              <option value="due_date:asc">По ближайшему дедлайну</option>
-              <option value="title:asc">По названию</option>
-            </select>
-          </label>
-        </div>
-        <p id="page-error" class="error" role="alert"></p>
-        <div id="task-list" class="task-list" aria-live="polite"></div>
-        <div class="pagination">
-          <button id="previous-page" class="button button-secondary" type="button" disabled>Назад</button>
-          <span id="page-indicator" aria-live="polite"></span>
-          <button id="next-page" class="button button-secondary" type="button" disabled>Дальше</button>
-        </div>
-      </section>
+          <div class="list-controls">
+            <label>
+              Поиск
+              <input id="task-search" type="search" maxlength="200" placeholder="Название или описание">
+            </label>
+            <label>
+              Статус
+              <select id="status-filter">
+                <option value="">Все задачи</option>
+                <option value="planned">Запланированные</option>
+                <option value="in_progress">В работе</option>
+                <option value="done">Готовые</option>
+              </select>
+            </label>
+            <label>
+              Сортировать
+              <select id="sort-order">
+                <option value="created_at:desc">Сначала новые</option>
+                <option value="created_at:asc">Сначала старые</option>
+                <option value="due_date:asc">По ближайшему дедлайну</option>
+                <option value="title:asc">По названию</option>
+              </select>
+            </label>
+          </div>
+          <p id="page-error" class="error" role="alert"></p>
+          <div id="task-list" class="task-list" aria-live="polite"></div>
+          <div class="pagination">
+            <button id="previous-page" class="button button-secondary" type="button" disabled>Назад</button>
+            <span id="page-indicator" aria-live="polite"></span>
+            <button id="next-page" class="button button-secondary" type="button" disabled>Дальше</button>
+          </div>
+        </section>
+      </div>
     </main>
   </body>
 </html>
